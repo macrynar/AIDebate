@@ -39,19 +39,14 @@ const SPEAKER = {
 
 // ─── API HELPERS ──────────────────────────────────────────────────────────────
 
-async function callClaude(systemPrompt, transcript, apiKey) {
+async function callClaude(systemPrompt, transcript) {
   const userMsg = transcript
     ? `Transkrypt debaty do tej pory:\n\n${transcript}\n\n---\nTwoja odpowiedź (tylko twoja wypowiedź, bez imienia):`
     : "Rozpocznij debatę. Tylko twoja wypowiedź, bez imienia na początku.";
 
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
+  const res = await fetch("/api/claude", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model: "claude-sonnet-4-20250514",
       max_tokens: 1000,
@@ -64,11 +59,12 @@ async function callClaude(systemPrompt, transcript, apiKey) {
   return data.content[0].text.trim();
 }
 
-async function callElevenLabs(text, voiceId, apiKey) {
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
+async function callElevenLabs(text, voiceId) {
+  const res = await fetch("/api/tts", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "xi-api-key": apiKey },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      voiceId,
       text,
       model_id: "eleven_multilingual_v2",
       voice_settings: { stability: 0.45, similarity_boost: 0.75, style: 0.35 },
@@ -270,9 +266,7 @@ export default function App() {
   const [cfg, setCfg] = useState({
     topic: DEFAULT_TOPIC,
     rounds: 4,
-    anthropicKey: import.meta.env.VITE_ANTHROPIC_KEY ?? "",
-    useAudio: false,
-    elevenKey: import.meta.env.VITE_ELEVEN_KEY ?? "",
+    useAudio: true,
     heraldPrompt: DEFAULT_PROMPTS.HERALD,
     axiomPrompt: DEFAULT_PROMPTS.AXIOM,
     pragmaPrompt: DEFAULT_PROMPTS.PRAGMA,
@@ -307,11 +301,11 @@ export default function App() {
     msgsRef.current = [...msgsRef.current, msg];
     setMessages(prev => [...prev, msg]);
 
-    if (cfg.useAudio && cfg.elevenKey) {
+    if (cfg.useAudio) {
       setSpeakingAudio(true);
       const voiceId = cfg[`${speaker.toLowerCase()}Voice`];
       try {
-        const url = await callElevenLabs(text, voiceId, cfg.elevenKey);
+        const url = await callElevenLabs(text, voiceId);
         await playAudio(url);
       } catch (e) {
         console.warn("TTS error:", e.message);
@@ -340,7 +334,7 @@ export default function App() {
       setStatus("HERALD otwiera debatę...");
       const openingSystem = cfg.heraldPrompt +
         `\n\nTemat debaty: "${cfg.topic}"\nTo jest otwarcie debaty — przywitaj widzów i przedstaw temat w sposób budujący napięcie. Jedno lub dwa zdania.`;
-      const opening = await callClaude(openingSystem, "", cfg.anthropicKey);
+      const opening = await callClaude(openingSystem, "");
       await addAndSpeak("HERALD", opening, 0);
 
       // Rounds
@@ -351,7 +345,7 @@ export default function App() {
         // HERALD zadaje pytanie
         setActiveSpeaker("HERALD");
         setStatus(`HERALD formułuje pytanie... (Runda ${r}/${cfg.rounds})`);
-        const heraldText = await callClaude(cfg.heraldPrompt, buildTranscript(), cfg.anthropicKey);
+        const heraldText = await callClaude(cfg.heraldPrompt, buildTranscript());
         await addAndSpeak("HERALD", heraldText, r);
 
         // AXIOM odpowiada
@@ -360,7 +354,7 @@ export default function App() {
         setStatus(`AXIOM formułuje odpowiedź...`);
         const isLastAxiom = r === cfg.rounds;
         const axiomExtra = isLastAxiom ? "\n\nTo jest OSTATNIA runda. Zakończ mocnym, pamiętnym jednym zdaniem podsumowania." : "";
-        const axiomText = await callClaude(cfg.axiomPrompt + axiomExtra, buildTranscript(), cfg.anthropicKey);
+        const axiomText = await callClaude(cfg.axiomPrompt + axiomExtra, buildTranscript());
         await addAndSpeak("AXIOM", axiomText, r);
 
         // PRAGMA przerywa? (~60% rund od rundy 2)
@@ -371,7 +365,7 @@ export default function App() {
             setStatus(`PRAGMA przerywa...`);
             const interjectionPrompt = cfg.pragmaPrompt +
               `\n\nUWAGA: To jest PRZERWANIE — reagujesz natychmiast na ostatnie zdanie AXIOM, jeszcze zanim HERALD zada pytanie. Max 1-2 zdania. Ostre, konkretne. Zacznij od czegoś jak "—Przepraszam," lub "—Chwileczkę!" lub "—To nieprawda i pan to wie."`;
-            const interjection = await callClaude(interjectionPrompt, buildTranscript(), cfg.anthropicKey);
+            const interjection = await callClaude(interjectionPrompt, buildTranscript());
             await addAndSpeak("PRAGMA", `— ${interjection}`, r);
           }
         }
@@ -382,7 +376,7 @@ export default function App() {
         setStatus(`PRAGMA formułuje odpowiedź...`);
         const isLastPragma = r === cfg.rounds;
         const pragmaExtra = isLastPragma ? "\n\nTo jest OSTATNIA runda. Zakończ mocnym, pamiętnym jednym zdaniem podsumowania." : "";
-        const pragmaText = await callClaude(cfg.pragmaPrompt + pragmaExtra, buildTranscript(), cfg.anthropicKey);
+        const pragmaText = await callClaude(cfg.pragmaPrompt + pragmaExtra, buildTranscript());
         await addAndSpeak("PRAGMA", pragmaText, r);
 
         // AXIOM przerywa? (~40% rund od rundy 2)
@@ -393,7 +387,7 @@ export default function App() {
             setStatus(`AXIOM przerywa...`);
             const interjectionPrompt = cfg.axiomPrompt +
               `\n\nUWAGA: To jest PRZERWANIE — reagujesz natychmiast na ostatnie zdanie PRAGMA, emocjonalnie i krótko. Max 1-2 zdania. Możesz być oburzony, sarkastyczny, niedowierzający. Zacznij od czegoś jak "—Niesamowite." lub "—Naprawdę?" lub "—To jest właśnie problem z tym podejściem!"`;
-            const interjection = await callClaude(interjectionPrompt, buildTranscript(), cfg.anthropicKey);
+            const interjection = await callClaude(interjectionPrompt, buildTranscript());
             await addAndSpeak("AXIOM", `— ${interjection}`, r);
           }
         }
@@ -405,7 +399,7 @@ export default function App() {
         setStatus("HERALD zamyka debatę...");
         const closingSystem = cfg.heraldPrompt +
           "\n\nTo jest ZAMKNIĘCIE debaty. Podsumuj ją w 1-2 ironicznych zdaniach i pożegnaj widzów.";
-        const closing = await callClaude(closingSystem, buildTranscript(), cfg.anthropicKey);
+        const closing = await callClaude(closingSystem, buildTranscript());
         await addAndSpeak("HERALD", closing, 0);
       }
     } catch (e) {
@@ -479,11 +473,6 @@ export default function App() {
               Skonfiguruj debatę. Każdy uczestnik może wkleić własny system prompt dla swojego agenta.
             </div>
 
-            <SetupSection title="▸ KLUCZ API ANTHROPIC" defaultOpen={true}>
-              <Label>ANTHROPIC API KEY</Label>
-              <Input type="password" value={cfg.anthropicKey} onChange={v => set("anthropicKey", v)} placeholder="sk-ant-..." />
-            </SetupSection>
-
             <SetupSection title="▸ TEMAT I PARAMETRY" defaultOpen={true}>
               <Label>TEMAT DEBATY</Label>
               <Input value={cfg.topic} onChange={v => set("topic", v)} placeholder="Temat debaty..." />
@@ -514,7 +503,7 @@ export default function App() {
               <Textarea value={cfg.pragmaPrompt} onChange={v => set("pragmaPrompt", v)} rows={7} />
             </SetupSection>
 
-            <SetupSection title="▸ AUDIO (ElevenLabs — opcjonalne)">
+            <SetupSection title="▸ AUDIO (ElevenLabs)">
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
                 <div onClick={() => set("useAudio", !cfg.useAudio)} style={{
                   width: 42, height: 24, borderRadius: 12, cursor: "pointer",
@@ -533,24 +522,15 @@ export default function App() {
                   {cfg.useAudio ? "AUDIO WŁĄCZONE" : "AUDIO WYŁĄCZONE (tylko tekst)"}
                 </span>
               </div>
-
               {cfg.useAudio && (
-                <>
-                  <Label>ELEVENLABS API KEY</Label>
-                  <Input type="password" value={cfg.elevenKey} onChange={v => set("elevenKey", v)} placeholder="sk-..." />
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, marginTop: 12 }}>
-                    {["herald", "axiom", "pragma"].map(name => (
-                      <div key={name}>
-                        <Label>VOICE ID: {name.toUpperCase()}</Label>
-                        <Input value={cfg[`${name}Voice`]} onChange={v => set(`${name}Voice`, v)} placeholder="Voice ID..." />
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ marginTop: 10, fontSize: 11, color: "rgba(255,255,255,0.25)", lineHeight: 1.6 }}>
-                    Domyślne głosy: Arnold (HERALD), Adam (AXIOM), Daniel (PRAGMA).<br/>
-                    Model: eleven_multilingual_v2 — obsługuje język polski.
-                  </div>
-                </>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+                  {["herald", "axiom", "pragma"].map(name => (
+                    <div key={name}>
+                      <Label>VOICE ID: {name.toUpperCase()}</Label>
+                      <Input value={cfg[`${name}Voice`]} onChange={v => set(`${name}Voice`, v)} placeholder="Voice ID..." />
+                    </div>
+                  ))}
+                </div>
               )}
             </SetupSection>
 

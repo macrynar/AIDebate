@@ -29,8 +29,8 @@ KRYTYCZNA ZASADA DLA GŁOSU: NIE używaj didaskaliów w gwiazdkach (*śmiech*, *
 
 const DEFAULT_VOICES = {
   HERALD: "VR6AewLTigWG4xSOukaG",
-  AXIOM: "pNInz6obpgDQGcFmaJgB",
-  PRAGMA: "onwK4e9ZLuTAKqWW03F9",
+  AXIOM: "TrFmzBmO31zY93mAN5OF",
+  PRAGMA: "mr1ubFaLs5xVrh1EqWtc",
 };
 
 const SPEAKER = {
@@ -282,6 +282,8 @@ export default function App() {
   const [round, setRound] = useState(0);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [verdict, setVerdict] = useState(null);
+  const [judging, setJudging] = useState(false);
   const stopRef = useRef(false);
   const endRef = useRef(null);
   const msgsRef = useRef([]);
@@ -415,6 +417,52 @@ export default function App() {
 
   function stopDebate() {
     stopRef.current = true;
+  }
+
+  async function runJudge() {
+    setJudging(true);
+    setVerdict(null);
+
+    const judgePrompt = `Jesteś JUDGE — niezależnym sędzią debaty. Twoja ocena musi być obiektywna i odporna na bias ideologiczny.
+
+ZASADA KRYTYCZNA: Nie oceniasz kto MA RACJĘ w kwestii UFO. Oceniasz kto LEPIEJ ARGUMENTOWAŁ.
+Słaby argument na rzecz prawdziwej tezy przegrywa z mocnym argumentem na rzecz fałszywej tezy.
+
+KRYTERIA OCENY (każde 0-10):
+1. SIŁA ARGUMENTÓW — konkretność, cytowanie weryfikowalnych faktów, logiczna struktura
+2. ODPIERANIE KONTRARGUMENTÓW — czy reagował na to co mówił przeciwnik, czy budował straw-manny
+3. SPÓJNOŚĆ — czy nie zaprzeczał sobie, czy utrzymał linię przez całą debatę
+4. PERSWAZJA — czy niezdecydowany widz mógłby zmienić zdanie, niezależnie od własnych poglądów
+
+ODPOWIEDZ WYŁĄCZNIE W JSON, bez żadnego dodatkowego tekstu, bez markdown, bez komentarzy:
+{
+  "axiom": { "argumenty": 0, "odpieranie": 0, "spojnosc": 0, "perswazja": 0, "suma": 0, "mocne": "", "slabe": "" },
+  "pragma": { "argumenty": 0, "odpieranie": 0, "spojnosc": 0, "perswazja": 0, "suma": 0, "mocne": "", "slabe": "" },
+  "winner": "AXIOM lub PRAGMA",
+  "margin": "dominating lub clear lub narrow",
+  "uzasadnienie": "2-3 zdania",
+  "mvp_argument": "najlepszy argument całej debaty"
+}`;
+
+    try {
+      const res = await fetch("/api/claude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 1000,
+          system: judgePrompt,
+          messages: [{ role: "user", content: `Oto pełny transkrypt debaty do oceny:\n\n${buildTranscript()}\n\nOceń debatę zgodnie z instrukcją. Odpowiedz TYLKO JSON.` }],
+        }),
+      });
+      const data = await res.json();
+      const raw = data.content[0].text.trim();
+      const clean = raw.replace(/```json|```/g, "").trim();
+      setVerdict(JSON.parse(clean));
+    } catch (e) {
+      setVerdict({ error: "Błąd parsowania oceny: " + e.message });
+    }
+    setJudging(false);
   }
 
   // ── RENDER ──
@@ -652,7 +700,7 @@ export default function App() {
               )}
               {phase === "ended" && (
                 <>
-                  <button onClick={() => { setPhase("setup"); setMessages([]); msgsRef.current = []; setRound(0); }} style={{
+                  <button onClick={() => { setPhase("setup"); setMessages([]); msgsRef.current = []; setRound(0); setVerdict(null); }} style={{
                     flex: 1, padding: "12px 20px", borderRadius: 6, cursor: "pointer",
                     background: "rgba(0,229,255,0.08)", border: "1px solid rgba(0,229,255,0.3)",
                     color: "#00e5ff", fontFamily: "'Courier New', monospace",
@@ -679,6 +727,104 @@ export default function App() {
                 borderRadius: 6, fontSize: 11, color: "rgba(255,255,255,0.3)", letterSpacing: 1, textAlign: "center",
               }}>
                 ✓ DEBATA ZAKOŃCZONA · {messages.length} WYPOWIEDZI · {cfg.rounds} RUND
+              </div>
+            )}
+
+            {/* JUDGE PANEL */}
+            {phase === "ended" && !error && (
+              <div style={{ marginTop: 24 }}>
+                {!verdict && !judging && (
+                  <button onClick={runJudge} style={{
+                    width: "100%", padding: "14px",
+                    background: "linear-gradient(135deg, rgba(255,215,0,0.1), rgba(255,149,0,0.08))",
+                    border: "1px solid rgba(255,215,0,0.35)",
+                    borderRadius: 8, cursor: "pointer",
+                    color: "#ffd700", fontFamily: "'Courier New', monospace",
+                    fontSize: 13, fontWeight: "bold", letterSpacing: 3,
+                    boxShadow: "0 0 20px rgba(255,215,0,0.08)",
+                  }}>
+                    ⚖ OGŁOŚ ZWYCIĘZCĘ
+                  </button>
+                )}
+
+                {judging && (
+                  <div style={{
+                    padding: "20px", textAlign: "center",
+                    border: "1px solid rgba(255,215,0,0.2)", borderRadius: 8,
+                    background: "rgba(255,215,0,0.04)",
+                  }}>
+                    <div style={{ display: "flex", justifyContent: "center", gap: 6, marginBottom: 10 }}>
+                      {[0,1,2].map(i => (
+                        <div key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: "#ffd700", animation: `pulse 1s ${i*0.2}s infinite` }} />
+                      ))}
+                    </div>
+                    <div style={{ fontSize: 11, letterSpacing: 3, color: "rgba(255,215,0,0.6)" }}>JUDGE ANALIZUJE DEBATĘ...</div>
+                  </div>
+                )}
+
+                {verdict && !verdict.error && (() => {
+                  const winner = verdict.winner;
+                  const loser = winner === "AXIOM" ? "PRAGMA" : "AXIOM";
+                  const winColor = SPEAKER[winner]?.color || "#ffd700";
+                  const marginLabel = { dominating: "MIAŻDŻĄCA PRZEWAGA", clear: "WYRAŹNA PRZEWAGA", narrow: "NIEZNACZNA PRZEWAGA" }[verdict.margin] || verdict.margin;
+
+                  const ScoreBar = ({ label, val, color }) => (
+                    <div style={{ marginBottom: 8 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
+                        <span style={{ fontSize: 10, letterSpacing: 2, color: "rgba(255,255,255,0.4)" }}>{label}</span>
+                        <span style={{ fontSize: 11, fontWeight: "bold", color: "rgba(255,255,255,0.7)" }}>{val}/10</span>
+                      </div>
+                      <div style={{ height: 3, background: "rgba(255,255,255,0.07)", borderRadius: 2 }}>
+                        <div style={{ height: "100%", borderRadius: 2, background: `linear-gradient(90deg, ${color}, ${color}88)`, width: `${val * 10}%`, transition: "width 1s ease" }} />
+                      </div>
+                    </div>
+                  );
+
+                  return (
+                    <div style={{ border: `1px solid ${winColor}55`, borderRadius: 8, overflow: "hidden", boxShadow: `0 0 30px ${winColor}15` }}>
+                      <div style={{ padding: "20px 24px", background: `linear-gradient(135deg, ${winColor}18, rgba(0,0,0,0))`, borderBottom: `1px solid ${winColor}33`, textAlign: "center" }}>
+                        <div style={{ fontSize: 10, letterSpacing: 4, color: "rgba(255,255,255,0.3)", marginBottom: 6 }}>WERDYKT · {marginLabel}</div>
+                        <div style={{ fontSize: 28, fontWeight: "bold", letterSpacing: 4, color: winColor, textShadow: `0 0 20px ${winColor}`, marginBottom: 4 }}>{winner}</div>
+                        <div style={{ fontSize: 11, color: "rgba(255,255,255,0.4)", letterSpacing: 1 }}>{SPEAKER[winner]?.role}</div>
+                        <div style={{ marginTop: 14, fontSize: 13, color: "rgba(255,255,255,0.7)", lineHeight: 1.65, fontFamily: "Georgia, serif", maxWidth: 480, margin: "14px auto 0" }}>
+                          {verdict.uzasadnienie}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+                        {[winner, loser].map((name, idx) => {
+                          const sc = verdict[name.toLowerCase()];
+                          const col = SPEAKER[name]?.color;
+                          return (
+                            <div key={name} style={{ padding: "20px", borderRight: idx === 0 ? "1px solid rgba(255,255,255,0.06)" : "none", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                              <div style={{ fontSize: 11, letterSpacing: 3, color: col, fontWeight: "bold", marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                <span>{name}</span>
+                                <span style={{ fontSize: 18, color: col, textShadow: `0 0 10px ${col}` }}>{sc?.suma}/40</span>
+                              </div>
+                              <ScoreBar label="ARGUMENTY" val={sc?.argumenty} color={col} />
+                              <ScoreBar label="ODPIERANIE" val={sc?.odpieranie} color={col} />
+                              <ScoreBar label="SPÓJNOŚĆ" val={sc?.spojnosc} color={col} />
+                              <ScoreBar label="PERSWAZJA" val={sc?.perswazja} color={col} />
+                              <div style={{ marginTop: 12, fontSize: 11, lineHeight: 1.5 }}>
+                                <div style={{ color: "#4caf50", marginBottom: 4 }}>↑ {sc?.mocne}</div>
+                                <div style={{ color: "#ff6b6b" }}>↓ {sc?.slabe}</div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div style={{ padding: "16px 20px", background: "rgba(255,215,0,0.04)", borderTop: "1px solid rgba(255,215,0,0.1)" }}>
+                        <div style={{ fontSize: 9, letterSpacing: 3, color: "rgba(255,215,0,0.5)", marginBottom: 6 }}>ARGUMENT DEBATY</div>
+                        <div style={{ fontSize: 13, color: "rgba(255,255,255,0.65)", fontFamily: "Georgia, serif", lineHeight: 1.6 }}>"{verdict.mvp_argument}"</div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {verdict?.error && (
+                  <div style={{ padding: 16, color: "#ff6b6b", fontSize: 12 }}>⚠ {verdict.error}</div>
+                )}
               </div>
             )}
           </div>
